@@ -1,0 +1,353 @@
+---
+title: "Expected Goals Before and After Substitutions"
+subtitle: "Premier League, 2021/22–2023/24"
+author: "Alex Jacob"
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-tools: true
+execute:
+  message: false
+---
+```{r}
+#| label: setup-analysis
+#| include: false
+
+# Run the existing SQ6 analysis, including the shared data loader.
+source("SQ6_analysis.R")
+```
+
+## Introduction
+
+Substitutions give a manager an opportunity to change how a team plays during a match. A substitute might bring fresh energy, strengthen the attack, or help protect a lead. For my part of the xG Analytics project, I examined whether teams generated more expected goals in the minutes after making a substitution.
+
+Expected goals, or xG, assigns each shot an estimated probability of becoming a goal. Adding these values gives a measure of the scoring opportunities a team creates. A higher total can result from taking more shots, creating better chances, or both.
+
+My specific question was: **How does a team’s xG change in the 15 minutes before and after a substitution?** I studied Premier League matches from the 2021/22, 2022/23, and 2023/24 seasons. Our group’s overarching question is: **What drives how much xG a Premier League team creates and allows?** My analysis contributes to the chance-creation side by examining how a team’s attacking xG changes around substitutions.
+
+I compared equal periods before and after substitutions and checked whether the findings changed when other nearby substitutions by the same team were excluded. These comparisons describe what happened around substitutions, but they cannot establish that substitutions caused any change. Match conditions, including the score, opponent, and time remaining, could also influence chance creation.
+
+## Data Sources and Coverage
+
+This analysis uses archived Premier League data available through the [worldfootballR_data repository](https://github.com/JaseZiv/worldfootballR_data). Three datasets support the analysis: substitution events, individual shots, and match results.
+
+The substitution records identify the match, team, recorded substitution minute, half, and players involved. The shot records provide the shooting team, match date, half, recorded minute, and xG value. Match results identify the completed fixtures included in the study.
+
+For SQ6, I used the archived FBref/Opta substitution and shot records together. Using the same provider helps reduce inconsistencies between event timestamps and team names. Although the shared group loader also imports Understat data, the before-and-after calculations in this report use FBref shot xG.
+
+The study covers three seasons: 2021/22, 2022/23, and 2023/24. These are stored as season-ending years 2022, 2023, and 2024. The coverage checks require substitution records from all 380 completed matches and all 20 participating teams in each season.
+
+The full substitution dataset and the final comparison sample are different. Only substitutions with sufficient time for both comparison periods within the same half are eligible. Therefore, the findings describe this selected sample rather than every substitution made during the three seasons.
+
+The scripts download source files when no local copy exists and reuse the saved files afterward. This reduces repeated downloads and supports reproducibility.
+```{r}
+#| label: tbl-data-coverage
+#| tbl-cap: "Coverage of substitution events and shot records used in SQ6."
+#| echo: false
+
+sq6_coverage_table <- sq6_coverage |>
+  left_join(
+    sq6_shot_coverage |>
+      select(season_end_year, shots, missing_xg),
+    by = "season_end_year"
+  ) |>
+  mutate(
+    season = paste0(
+      season_end_year - 1L, "/",
+      substr(as.character(season_end_year), 3, 4)
+    )
+  ) |>
+  select(
+    season, matches, teams, substitution_windows,
+    shots, missing_minutes, missing_xg
+  )
+
+knitr::kable(
+  sq6_coverage_table,
+  col.names = c(
+    "Season", "Matches", "Teams", "Substitution windows",
+    "Shots", "Missing sub minutes", "Missing shot xG"
+  ),
+  format.args = list(big.mark = ","),
+  align = c("l", rep("r", 6))
+)
+```
+
+The coverage checks identify 380 completed matches and 20 teams in each season, with no missing substitution minutes or shot xG values in the retained records. Substitutions made by the same team in the same recorded minute and half are grouped into one substitution window. These counts describe coverage before restricting the analysis to substitutions eligible for the before-and-after comparison.
+
+## Data Preparation and Quality Checks
+Before calculating the before-and-after comparisons, I standardized team names across the substitution records, shot data, and match results. Different files sometimes use different versions of a team’s name, so these differences needed to be resolved before joining the datasets.
+
+I restricted the substitution events to Premier League matches in the three study seasons and matched them to completed fixtures using the season, date, home team, and away team. This step excludes fixtures that do not appear in the completed-match results. I then grouped substitutions made by the same team in the same recorded minute and half into one window. This prevents simultaneous player changes from counting as separate observations with identical comparison periods.
+
+The shot records were matched to fixtures using the season, date, team, and home-or-away indicator. Where multiple source URLs appeared for the same team-match, the script retained the source with the most shot records, using the URL to resolve ties. This avoids combining duplicate source tables.
+
+I also converted shot timestamps into numeric minutes. For example, a timestamp of 45+2 becomes 47. The half indicator was retained so that shots from different halves would not be mixed when calculating the comparison windows.
+
+Finally, I checked match and team coverage, missing timestamps, and missing shot xG values. The retained shot records contain no missing xG values across the three seasons. These checks support the calculations, although they cannot guarantee that every recorded event or xG estimate is accurate.
+
+## Analytical Method
+For each eligible substitution window, I calculated the substituting team’s total xG during the 15 minutes before and the 15 minutes after the recorded substitution minute. The comparison uses only that team’s shots, rather than combining both teams’ chances.
+
+Both periods must fit within the same half. First-half substitutions are therefore eligible from minute 15 through minute 30, while second-half substitutions are eligible from minute 60 through minute 75. This excludes halftime changes and late substitutions that would require relying on stoppage time to complete the comparison.
+
+For a substitution recorded at minute 65, the before period includes shots recorded from minute 50 up to, but not including, minute 65. The after period includes shots recorded after minute 65 through minute 80. Shots in the substitution minute are excluded because the recorded minute does not establish whether the shot happened before or after the player change.
+
+The main outcome is the difference between these two totals:
+
+$$
+\text{xG change} = \text{xG after substitution} - \text{xG before substitution}.
+$$
+
+A positive difference means the team generated more xG afterward; a negative difference means it generated less. This measures the change in total chance creation, which can reflect changes in shot quantity, shot quality, or both. A period with no recorded shots contributes zero xG.
+
+I averaged these differences separately for each season. Each eligible substitution window receives equal weight, so matches containing more eligible windows contribute more observations. I also calculated team-season averages for the group’s shared analysis.
+
+These comparisons are descriptive. They do not compare substitutions against otherwise similar situations in which no substitution occurred. Different windows can also overlap and contain some of the same shots. The averages therefore summarize patterns around substitutions rather than estimate their causal effect.
+
+## Results
+```{r}
+#| label: tbl-before-after
+#| tbl-cap: "Mean team xG before and after eligible substitution windows."
+#| echo: false
+
+sq6_results_table <- sq6_before_after_summary |>
+  mutate(
+    season = paste0(
+      season_end_year - 1L, "/",
+      substr(as.character(season_end_year), 3, 4)
+    )
+  ) |>
+  select(
+    season, windows, mean_xg_before,
+    mean_xg_after, mean_xg_change
+  )
+
+knitr::kable(
+  sq6_results_table,
+  col.names = c(
+    "Season", "Eligible windows", "Mean xG before",
+    "Mean xG after", "Mean change"
+  ),
+  digits = c(0, 0, 3, 3, 4),
+  format.args = list(big.mark = ","),
+  align = c("l", rep("r", 4))
+)
+```
+
+Average xG was higher after substitutions in all three seasons. In 2021/22, the mean increased from approximately 0.210 before to 0.215 afterward, a difference of 0.0052 xG. The increases were larger in 2022/23 and 2023/24, at approximately 0.0210 and 0.0214 xG per window.
+
+These are small absolute changes. For example, an increase of 0.021 xG represents about two additional expected goals per 100 substitution windows when expressed on that scale. It does not mean that each substitution produced an additional goal or that every team improved.
+
+The averages also hide variation between individual windows. A small positive season average could reflect many small changes, a few unusually productive periods, or a mixture of increases and decreases. The next steps examine that variation and whether the results depend on nearby substitutions.
+
+### Variation Between Substitution Windows
+
+```{r}
+#| label: fig-window-distribution
+#| fig-cap: "Distribution of team xG changes across eligible substitution windows. Positive values indicate higher xG afterward."
+#| echo: false
+#| fig-width: 10
+#| fig-height: 5
+
+library(ggplot2)
+
+sq6_distribution_data <- sq6_window_results |>
+  mutate(
+    season = factor(
+      season_end_year,
+      levels = 2022:2024,
+      labels = c("2021/22", "2022/23", "2023/24")
+    )
+  )
+
+ggplot(sq6_distribution_data, aes(x = xg_change)) +
+  geom_histogram(
+    binwidth = 0.1,
+    boundary = 0,
+    fill = "#2166AC",
+    color = "white"
+  ) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "#333333"
+  ) +
+  facet_wrap(~ season, nrow = 1) +
+  labs(
+    title = "How much did chance creation change?",
+    subtitle = "Each observation is one eligible substitution window",
+    x = "Team xG after minus before",
+    y = "Number of windows",
+    caption = "Source: archived FBref/Opta data via worldfootballR_data."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0)
+  )
+```
+The distributions show that xG changes are concentrated near zero in all three seasons. Positive and negative changes both occur, meaning that teams did not consistently generate more xG after substitutions. Some windows show much larger changes than others, even though the season averages are small.
+
+This variation matters when interpreting the main results. A positive season average does not mean that most substitutions were followed by an improvement. The histograms also show a few unusually large increases and decreases, which can influence the mean. These observations motivate checking whether the findings change when windows containing other nearby substitutions are excluded.
+
+## Sensitivity Analysis
+The main comparison can include another substitution by the same team during the surrounding 15-minute periods. To check how this affects the findings, I repeated the season summaries after excluding windows with another same-team substitution within 15 minutes before or after the focal substitution, within the same half. Simultaneous substitutions remain grouped as one event.
+
+```{r}
+#| label: tbl-sensitivity
+#| tbl-cap: "Average xG changes with and without nearby same-team substitutions."
+#| echo: false
+
+sq6_sensitivity_table <- sq6_sensitivity |>
+  mutate(
+    season = paste0(
+      season_end_year - 1L, "/",
+      substr(as.character(season_end_year), 3, 4)
+    )
+  ) |>
+  select(season, sample, windows, mean_xg_change)
+
+knitr::kable(
+  sq6_sensitivity_table,
+  col.names = c(
+    "Season", "Sample", "Windows", "Mean xG change"
+  ),
+  digits = c(0, 0, 0, 4),
+  format.args = list(big.mark = ","),
+  align = c("l", "l", "r", "r")
+)
+```
+
+The restricted sample gives a different picture in some seasons. In 2021/22, the average change switches from a small increase of approximately 0.0052 xG to a small decrease of 0.0081 xG. In 2022/23, the average increase becomes larger, rising from approximately 0.0210 to 0.0450 xG. The 2023/24 result remains similar, at approximately 0.0211 xG in the restricted sample.
+
+The restriction substantially reduces the number of observations, leaving 190, 177, and 181 windows across the three seasons. These windows may also represent different match situations from those excluded. Therefore, the comparison does not establish which estimate is closer to a causal effect. It shows that the descriptive findings depend partly on the sample definition, especially in the first two seasons.
+```{r}
+#| label: fig-sensitivity
+#| fig-cap: "Mean xG changes across seasons and sample definitions. These are descriptive averages, not causal estimates."
+#| echo: false
+#| fig-width: 10
+#| fig-height: 6
+
+sq6_comparison_data <- sq6_sensitivity |>
+  mutate(
+    season = factor(
+      season_end_year,
+      levels = 2022:2024,
+      labels = c("2021/22", "2022/23", "2023/24")
+    )
+  )
+
+ggplot(
+  sq6_comparison_data,
+  aes(x = season, y = mean_xg_change, color = sample)
+) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_point(
+    position = position_dodge(width = 0.4),
+    size = 4
+  ) +
+  geom_text(
+    aes(label = sprintf("%+.4f\nn = %d", mean_xg_change, windows)),
+    position = position_dodge(width = 0.4),
+    vjust = -0.7,
+    size = 3.5,
+    show.legend = FALSE
+  ) +
+  scale_color_manual(values = c(
+    "All eligible windows" = "#2166AC",
+    "No nearby same-team substitution" = "#B35806"
+  )) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0.2, 0.3))
+  ) +
+  labs(
+    title = "Does the sample definition change the findings?",
+    subtitle = "Team xG in the 15 minutes after minus the 15 minutes before",
+    x = "Premier League season",
+    y = "Mean xG change",
+    color = NULL,
+    caption = paste(
+      "n = substitution windows.",
+      "Restricted sample excludes another same-team substitution within 15 minutes in the same half.",
+      "Source: archived FBref/Opta data via worldfootballR_data.",
+      sep = "\n"
+    )
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0)
+  )
+```
+### Contribution to the Group Analysis
+
+To make the substitution results available to the rest of the group, I summarized the main sample by team and season. The resulting feature, `sq6_post_sub_change`, is the average difference between xG after and before eligible substitutions for that team-season. The exported file contains 60 rows, representing 20 teams in each of the three seasons.
+
+This structure allows the group to join my results to other team-season measures using the season-ending year and standardized team name. The script checks that these keys are unique and that the exported feature contains no missing or infinite values.
+
+However, the feature needs careful interpretation. Teams contribute different numbers of eligible windows, and their averages can reflect different opponents, scorelines, and substitution strategies. A higher value should therefore not automatically be interpreted as evidence of better managerial decisions. Comparisons should also consider how many windows support each estimate.
+
+The feature provides a consistent summary for combining SQ6 with the other specific questions. Any combined analysis must use seasons and teams shared across the relevant datasets and recognize that these summaries describe associations.
+
+## Limitations
+The main limitation is that substitutions are not random decisions. Managers make changes in response to the score, fatigue, injuries, tactical problems, and the opponent. These conditions can also affect chance creation. A team chasing a goal might increase its attacking effort around the same time as a substitution, so an increase in xG cannot be attributed to the player change alone.
+
+The eligibility rules also limit which substitutions the findings describe. Requiring two complete comparison periods within one half excludes halftime changes, late substitutions, and many early changes. The results therefore apply to the eligible windows rather than all Premier League substitutions. The restricted sensitivity sample is smaller still and may represent different tactical situations.
+
+Recorded timestamps provide minutes rather than the exact sequence of events within each minute. Excluding shots in the substitution minute reduces ambiguity, but some timing uncertainty remains. Simultaneous substitutions are grouped together, so the analysis cannot separate the contribution of each incoming player.
+
+Observations are also related to one another. Windows can overlap, and several observations can come from the same match or team. The sample counts should therefore not be interpreted as counts of independent experiments. This report presents descriptive averages without confidence intervals or significance tests, so the numerical differences alone do not establish whether there is a reliable underlying pattern.
+
+Finally, xG is a model-based estimate of scoring probability. It captures shooting opportunities but does not fully describe possession, defensive improvement, or other reasons for making a substitution. A change intended to protect a lead might be successful without increasing the substituting team's attacking xG.
+
+A useful extension would compare similar match situations while accounting for scoreline, opponent strength, red cards, and substitution timing. Uncertainty could also be assessed by resampling whole matches, preserving the related observations within each match.
+
+## Conclusion
+My analysis found small average increases in team xG after eligible substitutions across all three Premier League seasons. However, the individual windows showed both increases and decreases, and the sensitivity analysis changed the results in some seasons. Excluding nearby same-team substitutions reversed the direction of the 2021/22 average, increased the 2022/23 average, and left the 2023/24 result largely unchanged.
+
+My answer to SQ6 is therefore cautious: teams generated slightly more xG after substitutions on average in the main sample, but the pattern was not consistent across sample definitions. The results do not demonstrate that substitutions caused better chance creation or that any particular substitution was successful.
+
+For the wider xG Analytics project, this analysis adds a view of how chance creation changes around managerial decisions during matches. It also shows why an overall season average should be considered alongside the underlying variation and the rules used to select observations. Substitutions are one part of a changing match situation, and understanding their contribution requires more information than a before-and-after comparison alone.
+
+## References
+- JaseZiv. [worldfootballR_data](https://github.com/JaseZiv/worldfootballR_data). Repository hosting the archived football datasets used in this analysis.
+- [FBref match-summary archive](https://github.com/JaseZiv/worldfootballR_data/releases/tag/fb_match_summary). Source file: `ENG_M_1st_match_summary.csv`, used for substitution events.
+- [FBref match-shooting archive](https://github.com/JaseZiv/worldfootballR_data/releases/tag/fb_match_shooting). Source file: `ENG_M_1st_match_shooting.rds`, used for shot timestamps and xG.
+- [Match-results archive](https://github.com/JaseZiv/worldfootballR_data/releases/tag/match_results). Source file: `ENG_match_results.rds`, used to identify completed Premier League fixtures.
+
+### Code Attribution
+
+The shared data-loading script, `xg_shared_data.R`, was supplied by the xG Analytics team. My SQ6 analysis builds on this shared preparation using `SQ6_analysis.R`. The report adds tables and visualizations based on the resulting analysis objects.
+
+## Appendix: Analysis Code
+
+The scripts below show the data acquisition, preparation, and calculations used in this report. They are displayed for inspection; the setup chunk runs the analysis once when the report renders.
+
+### Shared Data Loader
+
+This script was supplied by the xG Analytics team.
+
+```{r shared-loader-code, code=readLines("xg_shared_data.R"), eval=FALSE, echo=TRUE}
+```
+
+### SQ6 Analysis
+
+This script constructs the substitution windows, calculates before-and-after xG, and produces the sensitivity summaries.
+
+```{r sq6-analysis-code, code=readLines("SQ6_analysis.R"), eval=FALSE, echo=TRUE}
+```
+
+::: {.callout-note collapse="true" title="AI Usage Statement"}
+
+ChatGPT was used for Identifying errors and helping fix those errors.
+
+:::
